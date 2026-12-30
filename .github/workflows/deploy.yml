@@ -1,0 +1,80 @@
+# CI/CD con inyección de secretos por Doppler. Ningún secreto está escrito en este archivo.
+#  - Job "test": corre la suite (incluida la integración con un PostgreSQL efímero de la propia corrida).
+#  - Job "deploy": solo en main y solo si el repositorio tiene la variable DOPPLER_ENABLED=true.
+#    Usa el CLI de Doppler para inyectar la clave privada de firma JWT EN MEMORIA (variables de entorno del proceso hijo).
+#    La clave no se escribe en disco, no se pasa por GITHUB_ENV/GITHUB_OUTPUT y no se imprime en los logs.
+name: ci-deploy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read            # el workflow solo puede leer el repo (mínimo privilegio)
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: PostgreSQL efímero para las pruebas de integración (clave aleatoria de esta corrida)
+        run: |
+          PW="$(openssl rand -hex 16)"
+          echo "::add-mask::$PW"
+          docker run -d --name pg-test -e POSTGRES_PASSWORD="$PW" -p 127.0.0.1:5432:5432 postgres:16-alpine
+          for i in $(seq 1 30); do docker exec pg-test pg_isready -U postgres && break; sleep 1; done
+          echo "TEST_PG_ADMIN_URL=postgres://postgres:${PW}@127.0.0.1:5432/postgres" >> "$GITHUB_ENV"
+      - run: npm test
+
+  deploy:
+    needs: test
+    if: github.ref == 'refs/heads/main' && vars.DOPPLER_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --omit=dev
+
+      - uses: dopplerhq/cli-action@v3
+
+      # DOPPLER_TOKEN es un "service token" de SOLO LECTURA, limitado a un proyecto/config (ver README).
+      # Se pasa como variable de ESTE paso únicamente: no queda en pasos posteriores.
+      - name: Verificar la clave de firma JWT inyectada en memoria por Doppler
+        env:
+          DOPPLER_TOKEN: ${{ secrets.DOPPLER_TOKEN }}
+        run: doppler run -- node scripts/verify-signing-key.mjs
+
+      # Aquí iría el comando real de despliegue, siempre dentro de "doppler run --" para que los secretos
+      # existan solo en la memoria del proceso de despliegue. Ejemplo (no activo, depende de tu plataforma):
+      #   doppler run -- ./scripts/deploy-to-platform.sh
+      - name: Build con configuración inyectada (sin secretos en disco)
+        env:
+          DOPPLER_TOKEN: ${{ secrets.DOPPLER_TOKEN }}
+        run: doppler run -- node --check auth-service/src/server.js && doppler run -- node --check resource-service/src/server.js
+
+      # Limpieza: aunque algo falle, no dejamos metadatos de Doppler ni archivos temporales en el runner.
+      - name: Limpieza de residuos de Doppler
+        if: always()
+        run: |
+          rm -rf "$HOME/.doppler" "$HOME/.config/doppler" 2>/dev/null || true
+          echo "Sin DOPPLER_TOKEN en el entorno de este paso: ${DOPPLER_TOKEN:-vacío}"
