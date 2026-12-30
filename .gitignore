@@ -3,6 +3,9 @@ node_modules/
 .env.*
 !.env.example
 *.log
-# claves reales o de otros entornos (las de prueba de keys/ se versionan a propósito)
-keys/prod-*
-keys/*.real.pem
+# claves y secretos: JAMÁS se versionan (el repo no contiene ningún PEM)
+.keys/
+*.pem
+*.key
+infra/.env
+infra/.env.runtime

@@ -1,0 +1,41 @@
+# Infraestructura local: PostgreSQL + HashiCorp Vault (modo dev). Ningún secreto está escrito acá:
+# todo viene de infra/.env (no versionado). "${VAR:?msg}" hace que compose falle si falta (fail-closed).
+name: zero-trust
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_DB: appdb
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?Falta POSTGRES_ADMIN_PASSWORD en infra/.env}
+      VAULT_DB_PASSWORD: ${VAULT_DB_PASSWORD:?Falta VAULT_DB_PASSWORD en infra/.env}
+    ports:
+      - "127.0.0.1:5432:5432"     # solo accesible desde tu PC, no desde la red
+    volumes:
+      - ./postgres/init.sql:/infra-sql/init.sql:ro
+      - ./postgres/init.sh:/docker-entrypoint-initdb.d/10-init.sh:ro
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d appdb"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  vault:
+    image: hashicorp/vault:1.17
+    cap_add:
+      - IPC_LOCK
+    command: ["server", "-dev", "-dev-listen-address=0.0.0.0:8200"]
+    environment:
+      VAULT_DEV_ROOT_TOKEN_ID: ${VAULT_DEV_ROOT_TOKEN:?Falta VAULT_DEV_ROOT_TOKEN en infra/.env}
+    ports:
+      - "127.0.0.1:8200:8200"
+    volumes:
+      - ./vault:/vault-config:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  pgdata:

@@ -20,6 +20,10 @@ export const POLICY = {
   exports: {
     read: { roles: ['data-exporter'], abac: ['mfa', 'jit', 'businessHours'] },
   },
+  // Checkpoint 4: diagnóstico de la conexión efímera a la base. Operación sensible => solo con elevación JIT.
+  db: {
+    inspect: { roles: ['records-admin'], abac: ['mfa', 'jit'] },
+  },
 };
 
 // Validación al arrancar: si la política es insegura, el servicio no inicia.

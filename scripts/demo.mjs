@@ -1,6 +1,9 @@
-// Demo ejecutable: levanta emisor y dos resource servers con las claves de ./keys
+// Demo ejecutable: levanta emisor y dos resource servers con claves efímeras generadas en memoria
 // y muestra qué acepta y qué rechaza cada uno. No necesita .env: la contraseña es aleatoria por corrida.
 import { randomBytes } from 'node:crypto';
+import { generateKeyPairSync } from 'node:crypto';
+// Claves EFÍMERAS en memoria: nunca se escriben a disco ni se versionan (el repo no contiene ningún PEM).
+const K = generateKeyPairSync('ec', { namedCurve: 'P-256', publicKeyEncoding: { type: 'spki', format: 'pem' }, privateKeyEncoding: { type: 'pkcs8', format: 'pem' } });
 import { SignJWT } from 'jose';
 import { createAuthApp } from '../auth-service/src/app.js';
 import { createResourceApp } from '../resource-service/src/app.js';
@@ -12,11 +15,11 @@ const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
 
 const auth = await listen(await createAuthApp({
   JWT_ALG: 'ES256', TOKEN_ISSUER: ISS, ALLOWED_AUDIENCES: 'resource-a,resource-b',
-  PRIVATE_KEY_PATH: './keys/es256-private.pem', USERS_FILE: './config/users.json',
+  PRIVATE_KEY_PEM: K.privateKey, USERS_FILE: './config/users.json',
   DEMO_PASSWORD: password, MFA_SIMULATION_CODE: randomBytes(3).toString('hex'),
 }), 4000);
 const mk = (aud) => createResourceApp({
-  JWT_ALG: 'ES256', TOKEN_ISSUER: ISS, PUBLIC_KEY_PATH: './keys/es256-public.pem',
+  JWT_ALG: 'ES256', TOKEN_ISSUER: ISS, PUBLIC_KEY_PEM: K.publicKey,
   RESOURCE_AUDIENCE: aud, EXPOSE_REJECTION_REASON: 'true',
 });
 const A = await listen(await mk('resource-a'), 4001);

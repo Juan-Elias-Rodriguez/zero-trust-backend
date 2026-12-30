@@ -8,6 +8,7 @@ import { createAuthorize } from './authorize.js';
 import { POLICY, validatePolicy } from './policy.js';
 import { parseWindow } from './abac.js';
 import { createStore } from './store.js';
+import { requireDatabase } from './secrets/db-manager.js';
 
 const ALLOWED_ALGS = ['ES256', 'RS256'];
 
@@ -24,7 +25,10 @@ export async function createResourceApp(env = process.env, deps = {}) {
 
   const audience = need(env, 'RESOURCE_AUDIENCE');
   const issuer = need(env, 'TOKEN_ISSUER');
-  const publicKey = await importSPKI(await readFile(need(env, 'PUBLIC_KEY_PATH'), 'utf8'), alg);
+  // La clave PÚBLICA se ubica solo por variables de entorno inyectadas: PUBLIC_KEY_PEM (contenido) o PUBLIC_KEY_PATH (ruta).
+  if (env.PUBLIC_KEY_PEM && env.PUBLIC_KEY_PATH) throw new Error('Definí PUBLIC_KEY_PEM o PUBLIC_KEY_PATH, no ambas');
+  const publicPem = env.PUBLIC_KEY_PEM ? env.PUBLIC_KEY_PEM.replace(/\\n/g, '\n') : await readFile(need(env, 'PUBLIC_KEY_PATH'), 'utf8');
+  const publicKey = await importSPKI(publicPem, alg);
   const now = deps.now || (() => new Date());
   const store = deps.store || createStore();
   const exposeReason = env.EXPOSE_REJECTION_REASON === 'true';
@@ -39,10 +43,16 @@ export async function createResourceApp(env = process.env, deps = {}) {
   app.disable('x-powered-by');
   app.use(express.json({ limit: '4kb' }));
 
+  const db = deps.db || null; // DbManager (Checkpoint 4). Si está, TODO /api queda cerrado mientras no haya credenciales válidas.
   const requireJwt = createJwtMiddleware({ publicKey, alg, issuer, audience, exposeReason, now });
   const authorize = createAuthorize({ policy: POLICY, cfg, now, audit });
 
-  app.get('/health', (_req, res) => res.json({ status: 'ok', service: audience }));
+  app.get('/health', (_req, res) => res.json({ status: 'ok', service: audience })); // liveness: el proceso vive
+  app.get('/ready', (_req, res) => {                                                  // readiness: puede atender (hay credenciales)
+    if (db && !db.isReady()) return res.status(503).json({ status: 'unavailable' });
+    res.json({ status: 'ready', service: audience });
+  });
+  if (db) app.use('/api', requireDatabase(db, audit));   // FAIL-CLOSED: sin credenciales de base, ningún endpoint /api responde
 
   // Checkpoint 2 (solo autenticación)
   app.get('/api/me', requireJwt, (req, res) => {
@@ -75,6 +85,22 @@ export async function createResourceApp(env = process.env, deps = {}) {
     (req, res) => { store.remove(req.resource.id); res.status(204).end(); });
   app.get('/api/exports/records', requireJwt, authorize('exports', 'read'), (_req, res) => {
     res.json({ exported: store.all() });
+  });
+
+  // Checkpoint 4: usa la conexión con credenciales efímeras de Vault. Requiere rol records-admin ELEVADO por JIT + MFA.
+  if (db) {
+    app.get('/api/db/whoami', requireJwt, authorize('db', 'inspect'), async (req, res, next) => {
+      try {
+        const { rows } = await db.query('SELECT current_user AS db_user, now() AS db_time');
+        res.json({ ...rows[0], ...db.health(), requested_by: req.auth.sub });
+      } catch (err) { next(err); }
+    });
+  }
+
+  // Manejo de errores: nunca filtramos detalles internos (usuarios de DB, mensajes de Postgres) al cliente.
+  app.use((err, _req, res, _next) => {
+    audit({ event: 'request.error', name: err?.name, code: err?.code });
+    res.status(err?.name === 'DbUnavailableError' ? 503 : 500).json({ error: err?.name === 'DbUnavailableError' ? 'service_unavailable' : 'internal_error' });
   });
 
   return app;

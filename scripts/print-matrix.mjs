@@ -7,6 +7,7 @@ const ROUTES = {
   'records.update': 'PUT /api/records/:id',
   'records.delete': 'DELETE /api/records/:id',
   'exports.read': 'GET /api/exports/records',
+  'db.inspect': 'GET /api/db/whoami',
 };
 const ATTR = {
   sameDept: 'attr.dept igual al dept del recurso',

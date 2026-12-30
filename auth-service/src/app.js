@@ -48,7 +48,11 @@ export async function createAuthApp(env = process.env, deps = {}) {
     for (const r of u.jit_eligible) if (!JIT_ROLES.includes(r)) throw new Error(`${name}: ${r} no es un rol elevable`);
   }
 
-  const privatePem = await readFile(need(env, 'PRIVATE_KEY_PATH'), 'utf8');
+  // La clave PRIVADA llega SOLO por entorno: PRIVATE_KEY_PEM (la inyecta Doppler en memoria) o, en local, PRIVATE_KEY_PATH.
+  if (env.PRIVATE_KEY_PEM && env.PRIVATE_KEY_PATH) throw new Error('Definí PRIVATE_KEY_PEM o PRIVATE_KEY_PATH, no ambas');
+  const privatePem = env.PRIVATE_KEY_PEM
+    ? env.PRIVATE_KEY_PEM.replace(/\\n/g, '\n')
+    : await readFile(need(env, 'PRIVATE_KEY_PATH'), 'utf8');
   const privateKey = await importPKCS8(privatePem, alg);
   const publicKey = createPublicKey(privatePem); // el emisor se valida a sí mismo en /auth/elevate
 

@@ -1,6 +1,9 @@
 // Demo del Checkpoint 3: muestra decisiones RBAC/ABAC y la elevación JIT con los logs reales de ambos servicios.
-// No necesita .env: contraseña y MFA son aleatorios por corrida. Las claves son las de prueba de ./keys.
+// No necesita .env: contraseña y MFA son aleatorios por corrida. Las claves se generan en memoria (no hay PEM en el repo).
 import { randomBytes } from 'node:crypto';
+import { generateKeyPairSync } from 'node:crypto';
+// Claves EFÍMERAS en memoria: nunca se escriben a disco ni se versionan (el repo no contiene ningún PEM).
+const K = generateKeyPairSync('ec', { namedCurve: 'P-256', publicKeyEncoding: { type: 'spki', format: 'pem' }, privateKeyEncoding: { type: 'pkcs8', format: 'pem' } });
 import { createAuthApp } from '../auth-service/src/app.js';
 import { createResourceApp } from '../resource-service/src/app.js';
 
@@ -15,11 +18,11 @@ function offsetFor(h) {
 }
 const listen = (app, port) => new Promise((r) => { const s = app.listen(port, () => r(s)); });
 const authS = await listen(await createAuthApp({
-  JWT_ALG: 'ES256', TOKEN_ISSUER: ISS, ALLOWED_AUDIENCES: 'resource-a', PRIVATE_KEY_PATH: './keys/es256-private.pem',
+  JWT_ALG: 'ES256', TOKEN_ISSUER: ISS, ALLOWED_AUDIENCES: 'resource-a', PRIVATE_KEY_PEM: K.privateKey,
   USERS_FILE: './config/users.json', DEMO_PASSWORD: password, MFA_SIMULATION_CODE: mfa, JIT_TTL_SECONDS: '900',
 }), 4000);
 const mk = (tz) => createResourceApp({
-  JWT_ALG: 'ES256', TOKEN_ISSUER: ISS, PUBLIC_KEY_PATH: './keys/es256-public.pem', RESOURCE_AUDIENCE: 'resource-a',
+  JWT_ALG: 'ES256', TOKEN_ISSUER: ISS, PUBLIC_KEY_PEM: K.publicKey, RESOURCE_AUDIENCE: 'resource-a',
   EXPOSE_REJECTION_REASON: 'true', ACCESS_WINDOW: '09:00-18:00', ACCESS_WINDOW_TZ_OFFSET_MINUTES: tz,
 });
 const inS = await listen(await mk(offsetFor(12)), 4001);   // simula las 12:00 locales
