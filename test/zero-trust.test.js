@@ -4,11 +4,14 @@ import assert from 'node:assert/strict';
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { SignJWT, importPKCS8 } from 'jose';
 import { createAuthApp } from '../auth-service/src/app.js';
 import { createResourceApp } from '../resource-service/src/app.js';
 
+const USERS = join(dirname(fileURLToPath(import.meta.url)), '..', 'config', 'users.json');
+const quiet = { log: () => {}, audit: () => {} };
 const ISS = 'https://auth.test';
 const b64url = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
 const pemOpts = { publicKeyEncoding: { type: 'spki', format: 'pem' }, privateKeyEncoding: { type: 'pkcs8', format: 'pem' } };
@@ -46,11 +49,11 @@ before(async () => {
   const common = { JWT_ALG: 'ES256', TOKEN_ISSUER: ISS };
   auth = await listen(await createAuthApp({
     ...common, PRIVATE_KEY_PATH: join(dir, 'priv.pem'), ALLOWED_AUDIENCES: 'resource-a,resource-b',
-    DEMO_USER: 'ana', DEMO_PASSWORD: password, TOKEN_TTL_SECONDS: '300',
-  }));
+    USERS_FILE: USERS, MFA_SIMULATION_CODE: 'x'.repeat(6), DEMO_PASSWORD: password, TOKEN_TTL_SECONDS: '300',
+  }, quiet));
   const res = (aud) => ({ ...common, PUBLIC_KEY_PATH: join(dir, 'pub.pem'), RESOURCE_AUDIENCE: aud, EXPOSE_REJECTION_REASON: 'true' });
-  resA = await listen(await createResourceApp(res('resource-a')));
-  resB = await listen(await createResourceApp(res('resource-b')));
+  resA = await listen(await createResourceApp(res('resource-a'), quiet));
+  resB = await listen(await createResourceApp(res('resource-b'), quiet));
 });
 
 after(() => { servers.forEach((s) => s.close()); rmSync(dir, { recursive: true, force: true }); });
@@ -161,7 +164,7 @@ test('basura en el header Authorization -> 401', async () => {
 test('en producción (sin EXPOSE_REJECTION_REASON) el 401 no revela el motivo', async () => {
   const app = await createResourceApp({
     JWT_ALG: 'ES256', TOKEN_ISSUER: ISS, PUBLIC_KEY_PATH: join(dir, 'pub.pem'), RESOURCE_AUDIENCE: 'resource-a',
-  });
+  }, quiet);
   const url = await listen(app);
   const r = await get(`${url}/api/me`, 'x');
   assert.equal(r.status, 401);
@@ -174,12 +177,12 @@ test('RS256 también funciona (3072 bits) y el validador exige el algoritmo conf
   writeFileSync(join(dir, 'rsa-pub.pem'), rsa.publicKey);
   const a = await listen(await createAuthApp({
     JWT_ALG: 'RS256', TOKEN_ISSUER: ISS, PRIVATE_KEY_PATH: join(dir, 'rsa-priv.pem'),
-    ALLOWED_AUDIENCES: 'resource-a', DEMO_USER: 'ana', DEMO_PASSWORD: password,
-  }));
+    ALLOWED_AUDIENCES: 'resource-a', USERS_FILE: USERS, MFA_SIMULATION_CODE: 'x'.repeat(6), DEMO_PASSWORD: password,
+  }, quiet));
   const rs = await listen(await createResourceApp({
     JWT_ALG: 'RS256', TOKEN_ISSUER: ISS, PUBLIC_KEY_PATH: join(dir, 'rsa-pub.pem'),
     RESOURCE_AUDIENCE: 'resource-a', EXPOSE_REJECTION_REASON: 'true',
-  }));
+  }, quiet));
   const token = (await (await post(`${a}/login`, { username: 'ana', password, audience: 'resource-a' })).json()).access_token;
   assert.equal((await get(`${rs}/api/me`, token)).status, 200);
   // un token ES256 válido (de otro emisor) no pasa en un validador RS256

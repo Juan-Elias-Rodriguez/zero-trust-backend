@@ -12,7 +12,8 @@ const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
 
 const auth = await listen(await createAuthApp({
   JWT_ALG: 'ES256', TOKEN_ISSUER: ISS, ALLOWED_AUDIENCES: 'resource-a,resource-b',
-  PRIVATE_KEY_PATH: './keys/es256-private.pem', DEMO_USER: 'ana', DEMO_PASSWORD: password,
+  PRIVATE_KEY_PATH: './keys/es256-private.pem', USERS_FILE: './config/users.json',
+  DEMO_PASSWORD: password, MFA_SIMULATION_CODE: randomBytes(3).toString('hex'),
 }), 4000);
 const mk = (aud) => createResourceApp({
   JWT_ALG: 'ES256', TOKEN_ISSUER: ISS, PUBLIC_KEY_PATH: './keys/es256-public.pem',

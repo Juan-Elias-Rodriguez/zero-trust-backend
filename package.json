@@ -1,14 +1,16 @@
 {
   "name": "zero-trust-backend",
   "version": "1.0.0",
-  "description": "Zero-Trust backend, Checkpoint 2: JWT firmados con clave asimetrica (ES256) y validacion estricta",
+  "description": "Zero-Trust backend: JWT asimetrico (ES256), autorizacion RBAC/ABAC con elevacion JIT",
   "scripts": {
     "keys": "node scripts/generate-keys.mjs es256",
     "start:auth": "node --env-file=config/auth.env --env-file-if-exists=.env auth-service/src/server.js",
     "start:resource-a": "node --env-file=config/resource-a.env resource-service/src/server.js",
     "start:resource-b": "node --env-file=config/resource-b.env resource-service/src/server.js",
     "demo": "node scripts/demo.mjs",
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "demo:authz": "node scripts/demo-authz.mjs",
+    "matrix": "node scripts/print-matrix.mjs"
   },
   "keywords": [
     "zero-trust",

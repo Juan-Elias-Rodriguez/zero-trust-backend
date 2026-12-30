@@ -1,7 +1,11 @@
-# zero-trust-backend: Checkpoint 2, autenticación asimétrica (ES256)
+# zero-trust-backend: identidad asimétrica y autorización contextual JIT
 
-Primer pilar técnico de la arquitectura Zero-Trust del proyecto final: **verificación explícita de identidad**
-con JWT firmados con clave privada. Quien emite el token (`auth-service`) es el único que posee el secreto
+Backend de referencia Zero-Trust que se construye por checkpoints sobre este mismo repositorio.
+
+- **Checkpoint 2 (hecho): identidad.** **Verificación explícita de identidad** con JWT firmados con clave privada.
+- **Checkpoint 3 (este estado): autorización.** RBAC + ABAC con roles mínimos y **elevación Just-In-Time** de 15 minutos. Ver la sección [Checkpoint 3](#checkpoint-3-autorización-rbacabac-y-elevación-jit).
+
+La base del Checkpoint 2:  Quien emite el token (`auth-service`) es el único que posee el secreto
 de firma; quien lo recibe (`resource-service`) solo necesita la clave pública para comprobar que es auténtico.
 
 Responde al diagnóstico del Checkpoint 1: los riesgos **R2** (endpoint público sin identidad) y **R3** (secretos
@@ -14,9 +18,9 @@ de la de ingesta) queda como primera tarea del siguiente paso.
 auth-service/      Emisor: login y firma del JWT con la clave privada (iss, aud, sub, iat, exp, jti, kid)
 resource-service/  Validador: middleware que carga la clave pública y rechaza todo lo que no cumpla
 keys/              Par PEM de PRUEBA (ver keys/README.md)
-config/            Variables NO secretas de cada servicio (puertos, audiencia, rutas a las claves)
-scripts/           generate-keys.mjs (genera el par) y demo.mjs (demostración de rechazos)
-test/              17 pruebas de aceptación
+config/            Variables NO secretas de cada servicio (puertos, audiencia, rutas a las claves) y users.json (roles y departamentos de demo)
+scripts/           generate-keys.mjs, demo.mjs (rechazos de identidad), demo-authz.mjs (RBAC/ABAC/JIT) y print-matrix.mjs
+test/              38 pruebas de aceptación (17 de identidad y 21 de autorización)
 ```
 
 ## Diagrama de secuencia
@@ -93,13 +97,13 @@ usa una contraseña aleatoria y muestra qué se acepta y qué se rechaza:
 npm run demo
 ```
 
-**2. Pruebas automáticas** (17 casos; generan sus propias claves temporales):
+**2. Pruebas automáticas** (38 casos; generan sus propias claves, contraseña y código MFA temporales):
 
 ```bash
 npm test
 ```
 
-**3. Los tres servicios por separado.** Copiá `.env.example` a `.env` y completá `DEMO_PASSWORD` con una contraseña tuya
+**3. Los tres servicios por separado.** Copiá `.env.example` a `.env` y completá `DEMO_PASSWORD` y `MFA_SIMULATION_CODE` con valores tuyos
 (el `.env` está en `.gitignore`). Después, en tres terminales:
 
 ```bash
@@ -131,7 +135,7 @@ Volvé el valor a 300 cuando termines.
 
 ## Qué se probó y qué no
 
-- 17 pruebas automáticas pasan en Node 22: camino feliz, claims, audiencia, `alg: none` (token falso y token legítimo
+- 38 pruebas automáticas pasan en Node 22 (17 de identidad y 21 de autorización, descritas en el Checkpoint 3). Las de identidad cubren: camino feliz, claims, audiencia, `alg: none` (token falso y token legítimo
   con el header alterado), HS256, payload alterado, firma de otra clave, expirado, emisor falso, sin `exp`,
   basura en el header, 401 genérico por defecto, RS256 de 3072 bits y arranque seguro.
 - Se corrieron los tres procesos reales con `curl` (200 en A, 401 por audiencia en B, 401 sin token).
@@ -146,11 +150,170 @@ y no se usan en ningún otro lado. En un sistema real la clave privada no se sub
 el Módulo 4 la reemplaza por entrega dinámica desde Vault. Antes de cada commit conviene revisar con `git status`
 que no se cuele un `.env`.
 
-## Qué viene después
+---
 
-- Módulo 3: RBAC/ABAC con roles dentro de estos mismos tokens.
-- Refresh token rotation y revocación.
-- Módulo 4: rotación automática de claves y secretos dinámicos con Vault/Doppler; clave de consulta separada de la de ingesta (R1 del diagnóstico).
+# Checkpoint 3: autorización RBAC/ABAC y elevación JIT
+
+Con la identidad resuelta (Checkpoint 2), este checkpoint responde **qué puede hacer** quien se autentica y **bajo qué condiciones**,
+y elimina los privilegios permanentes (*standing privileges*) sobre las dos acciones críticas del sistema: **borrar registros** y **exportar datos sensibles**.
+
+## Cómo está armado
+
+| Pieza | Archivo | Qué hace |
+|---|---|---|
+| Claims de autorización | `auth-service/src/app.js` | El JWT lleva `roles[]` y `attr{dept, mfa, jit}` firmados. Los roles salen de `config/users.json`, nunca del cliente |
+| Elevación JIT | `auth-service/src/app.js` (`POST /auth/elevate`) | Token nuevo de **15 minutos como máximo** con el rol crítico agregado |
+| Política declarativa | `resource-service/src/policy.js` | Rol, recurso, operación y atributos exigidos en una sola tabla; se valida al arrancar |
+| Predicados ABAC | `resource-service/src/abac.js` | MFA, token elevado, mismo departamento, dueño del recurso y ventana horaria |
+| Middleware híbrido | `resource-service/src/authorize.js` | Primero RBAC (rol), después carga el recurso en el servidor y evalúa ABAC. Registra cada decisión |
+
+Decisiones de diseño:
+
+- **Pocos roles generales + atributos** (no *role explosion*): `reader`, `editor` y dos roles críticos. Que alguien edite *solo lo suyo* es el atributo `isOwner`, no un rol por registro.
+- **Sin comodines.** `validatePolicy` impide arrancar si algún rol contiene `*`, si un rol no existe o si una operación con rol crítico no exige `attr.jit`.
+- **Los roles críticos no pueden ser permanentes.** Si `config/users.json` le diera `records-admin` a un usuario de forma fija, el `auth-service` no arranca.
+- **No confianza en el cliente.** El middleware solo lee `req.auth`, que sale del JWT ya verificado. Roles en el body, en la query o en encabezados como `x-roles` se ignoran (hay una prueba que lo demuestra). Hasta el dueño y el departamento de un registro nuevo salen del token.
+- **Expiración forzada.** El tope de 15 minutos está en el código (`MAX_JIT_TTL_SECONDS = 900`): si `JIT_TTL_SECONDS` es mayor, el servicio no inicia. Una prueba avanza el reloj: a los 14 minutos el token sirve y a los 16 devuelve 401 `TOKEN_EXPIRED`.
+- **Sin cadena de elevaciones.** No se puede elevar desde un token que ya es JIT.
+
+## Matriz de validación de claims y roles
+
+Generada desde la política real del código con `npm run matrix`, así que no se desfasa de la implementación:
+
+| Rol | Recurso | Operación | Rutas | Atributos contextuales requeridos |
+|---|---|---|---|---|
+| `reader` | records | read | GET /api/records, GET /api/records/:id | attr.dept igual al dept del recurso |
+| `editor` | records | read | GET /api/records, GET /api/records/:id | attr.dept igual al dept del recurso |
+| `editor` | records | create | POST /api/records | attr.mfa = true |
+| `editor` | records | update | PUT /api/records/:id | attr.mfa = true; sub igual al dueño del recurso |
+| `records-admin` | records | delete | DELETE /api/records/:id | attr.mfa = true; attr.jit = true (token elevado); attr.dept igual al dept del recurso |
+| `data-exporter` | exports | read | GET /api/exports/records | attr.mfa = true; attr.jit = true (token elevado); dentro de la ventana horaria |
+
+Roles:
+- `reader`: Lee registros de su propio departamento
+- `editor`: Crea registros y edita los propios
+- `records-admin`: CRÍTICO, solo JIT: elimina registros de su departamento
+- `data-exporter`: CRÍTICO, solo JIT: exporta todos los registros (datos sensibles)
+
+Además de lo de la tabla, todo endpoint protegido exige un JWT válido (firma, `iss`, `aud`, `exp`). Un rol con firma válida pero sin permiso recibe **403**; un token inválido, expirado o para otra audiencia recibe **401**.
+
+## Diagrama de secuencia de la elevación JIT
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant U as Usuario (ana)
+    participant I as auth-service
+    participant R as resource-service
+
+    U->>I: POST /login {usuario, contraseña, audience}
+    I-->>U: Token base {roles:[reader,editor], attr:{mfa:false, jit:false}} (5 min)
+    U->>R: DELETE /api/records/r1 (token base)
+    R-->>U: 403 ROLE_NOT_ALLOWED (no hay privilegio permanente)
+
+    U->>I: POST /auth/elevate {role, justification, mfa_code} + token base
+    Note over I: 1) Verifica firma y claims del token base<br/>2) No viene de un token ya elevado<br/>3) ana es elegible para ese rol (config del servidor)<br/>4) Justificación de 15 a 200 caracteres<br/>5) Código MFA simulado válido
+    alt todas las condiciones se cumplen
+        I-->>U: Token JIT {roles:[reader,editor,records-admin], attr:{mfa:true, jit:true, justification}} exp = ahora + 15 min
+        U->>R: DELETE /api/records/r1 (token JIT)
+        Note over R: Firma, iss, aud, exp, RBAC (records-admin), ABAC (mfa, jit, mismo depto)
+        R-->>U: 204 (se registra ALLOW con jit=true)
+    else alguna condición falla
+        I-->>U: 400/403 con motivo (se registra DENY)
+    end
+    Note over U,R: A los 15 minutos el token vence solo: el siguiente pedido recibe 401 TOKEN_EXPIRED
+```
+
+## Evidencia de logs de validación
+
+Salida real de `npm run demo:authz`, corrida el 30/12/2026. Cada línea es un evento JSON de auditoría (la contraseña y el código MFA son aleatorios por corrida y no aparecen). Se ven un acceso **permitido con el rol adecuado** (casos 1, 4 y 7) y accesos **rechazados por una condición ABAC no cumplida** (casos 3 y 8).
+
+> Aclaración: para no depender de la hora en que se corre, la demo usa dos instancias del resource-service con una zona horaria simulada: una donde "ahora" son las 12:00 y otra donde son las 03:00. Por eso el caso 7 cae dentro de la ventana 09:00-18:00 y el 8 fuera.
+
+```text
+{"ts":"2026-12-30T17:41:33.747Z","svc":"auth-service","event":"login","result":"ALLOW","sub":"luis","roles":["reader"],"mfa":true}
+{"ts":"2026-12-30T17:41:33.762Z","svc":"auth-service","event":"login","result":"ALLOW","sub":"ana","roles":["reader","editor"],"mfa":false}
+{"ts":"2026-12-30T17:41:33.766Z","svc":"auth-service","event":"login","result":"ALLOW","sub":"ana","roles":["reader","editor"],"mfa":true}
+
+### 1. luis (reader) lee registros de su departamento: PERMITIDO
+{"ts":"2026-12-30T17:41:33.770Z","svc":"resource-a","sub":"luis","jti":"83c2e44a-93d5-4744-88bf-c595b95c4763","resource":"records","operation":"read","method":"GET","path":"/api/records","aud":"resource-a","roles":["reader"],"decision":"ALLOW","reason":"OK","jit":false}
+--> HTTP 200
+
+### 2. luis (reader) intenta crear: RECHAZADO por RBAC (rol)
+{"ts":"2026-12-30T17:41:33.774Z","svc":"resource-a","sub":"luis","jti":"83c2e44a-93d5-4744-88bf-c595b95c4763","resource":"records","operation":"create","method":"POST","path":"/api/records","aud":"resource-a","roles":["reader"],"decision":"DENY","reason":"ROLE_NOT_ALLOWED","jit":false}
+--> HTTP 403
+
+### 3. ana sin MFA intenta crear: RECHAZADO por ABAC (attr.mfa=false)
+{"ts":"2026-12-30T17:41:33.777Z","svc":"resource-a","sub":"ana","jti":"8ebf5d10-3a7a-4193-8a72-ffb6e4404209","resource":"records","operation":"create","method":"POST","path":"/api/records","aud":"resource-a","roles":["reader","editor"],"decision":"DENY","reason":"MFA_REQUIRED","jit":false}
+--> HTTP 403
+
+### 4. ana con MFA crea un registro: PERMITIDO
+{"ts":"2026-12-30T17:41:33.779Z","svc":"resource-a","sub":"ana","jti":"41fdcf5f-96d2-4af6-967a-f2f625cbb5ba","resource":"records","operation":"create","method":"POST","path":"/api/records","aud":"resource-a","roles":["reader","editor"],"decision":"ALLOW","reason":"OK","jit":false}
+--> HTTP 201
+
+### 5. ana intenta borrar sin elevación: RECHAZADO (no tiene rol records-admin)
+{"ts":"2026-12-30T17:41:33.782Z","svc":"resource-a","sub":"ana","jti":"41fdcf5f-96d2-4af6-967a-f2f625cbb5ba","resource":"records","operation":"delete","method":"DELETE","path":"/api/records/r1","aud":"resource-a","roles":["reader","editor"],"decision":"DENY","reason":"ROLE_NOT_ALLOWED","jit":false}
+--> HTTP 403
+
+### 6. ana solicita elevación JIT con justificación y MFA
+{"ts":"2026-12-30T17:41:33.785Z","svc":"auth-service","event":"elevate","result":"ALLOW","sub":"ana","role":"data-exporter","ttl":900,"justification":"Exportación para auditoría trimestral, ticket QA-204"}
+--> HTTP 200 (expires_in=900s, rol elevado=data-exporter)
+
+### 7. ana exporta con token JIT DENTRO de la ventana horaria: PERMITIDO
+{"ts":"2026-12-30T17:41:33.788Z","svc":"resource-a","sub":"ana","jti":"ef2260d3-942e-4982-be09-235016cdf7e9","resource":"exports","operation":"read","method":"GET","path":"/api/exports/records","aud":"resource-a","roles":["reader","editor","data-exporter"],"decision":"ALLOW","reason":"OK","jit":true,"attr":{"elevated_role":"data-exporter"}}
+--> HTTP 200
+
+### 8. ana exporta con el MISMO token FUERA de la ventana horaria: RECHAZADO por ABAC
+{"ts":"2026-12-30T17:41:33.790Z","svc":"resource-a","sub":"ana","jti":"ef2260d3-942e-4982-be09-235016cdf7e9","resource":"exports","operation":"read","method":"GET","path":"/api/exports/records","aud":"resource-a","roles":["reader","editor","data-exporter"],"decision":"DENY","reason":"OUTSIDE_TIME_WINDOW","jit":true}
+--> HTTP 403
+
+### 9. luis pide elevación sin ser elegible
+{"ts":"2026-12-30T17:41:33.792Z","svc":"auth-service","event":"elevate","result":"DENY","reason":"NOT_ELIGIBLE","sub":"luis"}
+--> HTTP 403
+```
+
+Cómo leer los motivos: `ROLE_NOT_ALLOWED` es RBAC; `MFA_REQUIRED`, `OUTSIDE_TIME_WINDOW`, `NOT_OWNER` y `DEPARTMENT_MISMATCH` son ABAC. El log guarda `sub`, `jti`, recurso, operación, decisión y motivo, pero **nunca el token**.
+
+## Manual de pruebas contextuales (curl)
+
+Con los tres servicios levantados como en "Cómo ejecutarlo" (paso 3) y definidos `DEMO_PASSWORD` y `MFA_SIMULATION_CODE` en tu `.env`:
+
+```bash
+login() { curl -s -X POST localhost:4000/login -H 'content-type: application/json' \
+  -d "{\"username\":\"$1\",\"password\":\"$DEMO_PASSWORD\",\"audience\":\"resource-a\"$2}" \
+  | node -pe 'JSON.parse(require("fs").readFileSync(0)).access_token'; }
+
+LUIS=$(login luis)                                  # solo lectura
+ANA=$(login ana)                                    # sin MFA
+ANA_MFA=$(login ana ",\"mfa_code\":\"$MFA_SIMULATION_CODE\"")
+
+curl -i localhost:4001/api/records -H "Authorization: Bearer $LUIS"                  # 200 (solo depto qa)
+curl -i -X POST localhost:4001/api/records -H "Authorization: Bearer $LUIS" \
+  -H 'content-type: application/json' -d '{"title":"x"}'                            # 403 ROLE_NOT_ALLOWED
+curl -i -X POST localhost:4001/api/records -H "Authorization: Bearer $ANA" \
+  -H 'content-type: application/json' -d '{"title":"x"}'                            # 403 MFA_REQUIRED
+curl -i -X DELETE localhost:4001/api/records/r1 -H "Authorization: Bearer $ANA_MFA"  # 403 ROLE_NOT_ALLOWED
+
+# Elevación JIT (justificación y MFA simulado)
+JIT=$(curl -s -X POST localhost:4000/auth/elevate -H "Authorization: Bearer $ANA" \
+  -H 'content-type: application/json' \
+  -d "{\"role\":\"records-admin\",\"justification\":\"Borrado autorizado por ticket QA-123\",\"mfa_code\":\"$MFA_SIMULATION_CODE\"}" \
+  | node -pe 'JSON.parse(require("fs").readFileSync(0)).access_token')
+curl -i -X DELETE localhost:4001/api/records/r1 -H "Authorization: Bearer $JIT"      # 204
+
+# Intento de falsificar roles desde el cliente: se ignora
+curl -i -X POST localhost:4001/api/records -H "Authorization: Bearer $LUIS" \
+  -H 'x-roles: editor,records-admin' -H 'content-type: application/json' \
+  -d '{"title":"x","roles":["editor"]}'                                              # 403 ROLE_NOT_ALLOWED
+```
+
+## Qué se probó en este checkpoint y qué no
+
+- 21 pruebas nuevas, todas en verde: roles y atributos dentro del token, RBAC, ABAC de departamento, MFA, dueño y ventana horaria, roles forjados en body/query/headers, token alterado, borrado y exportación sin elevación, elegibilidad, justificación y MFA de la elevación, tope de 15 minutos, expiración con reloj adelantado, imposibilidad de re-elevar, audiencia del token elevado, contenido del log, inyección de líneas de log, política sin comodines y arranque seguro.
+- La **ventana horaria** y el **reloj** se prueban con zona horaria y reloj simulados; no se probó con relojes reales a distintas horas.
+- Los atributos de **IP** no están implementados: el ABAC cubre MFA, tiempo, departamento y dueño.
+- El MFA es **simulado** (un código compartido por variable de entorno); en un sistema real sería un segundo factor de verdad.
+- Pendiente para el Checkpoint 4: sacar los secretos del disco (Doppler) y credenciales dinámicas de base de datos (Vault).
 
 ## Uso de IA
 

@@ -1,0 +1,5 @@
+{
+  "ana":   { "roles": ["reader", "editor"], "dept": "qa",  "jit_eligible": ["records-admin", "data-exporter"] },
+  "luis":  { "roles": ["reader"],           "dept": "qa",  "jit_eligible": [] },
+  "marta": { "roles": ["reader"],           "dept": "ops", "jit_eligible": [] }
+}

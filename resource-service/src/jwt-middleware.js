@@ -24,8 +24,9 @@ function reasonFor(err) {
  * @param {string} o.issuer     iss esperado
  * @param {string} o.audience   aud esperado: ESTE servicio
  * @param {boolean} o.exposeReason  si es true, el 401 incluye el motivo (solo demo/tests)
+ * @param {() => Date} o.now  reloj (inyectable en pruebas)
  */
-export function createJwtMiddleware({ publicKey, alg, issuer, audience, exposeReason = false, logger = console }) {
+export function createJwtMiddleware({ publicKey, alg, issuer, audience, exposeReason = false, logger = console, now = () => new Date() }) {
   return async function requireJwt(req, res, next) {
     const reject = (reason) => {
       logger.warn?.(`[jwt] rechazado: ${reason} (${req.method} ${req.path})`);
@@ -55,6 +56,7 @@ export function createJwtMiddleware({ publicKey, alg, issuer, audience, exposeRe
         audience,
         requiredClaims: ['exp', 'iss', 'aud', 'sub'],
         clockTolerance: 5, // segundos de desfase de reloj permitidos
+        currentDate: now(), // reloj inyectable: permite probar la expiración JIT sin esperar
       });
       req.auth = payload;
       return next();
