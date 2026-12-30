@@ -1,0 +1,6 @@
+# Todo el repo en LF (los .sh y .sql se ejecutan en contenedores Linux: con CRLF fallan)
+* text=auto eol=lf
+*.sh text eol=lf
+*.sql text eol=lf
+*.png binary
+*.pdf binary

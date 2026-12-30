@@ -1,7 +1,7 @@
 // Middleware de autorización híbrido: RBAC (rol) y luego ABAC (atributos).
 // Regla de oro: roles y atributos SOLO se leen del JWT ya verificado (req.auth).
 // Nunca de req.body, req.query ni encabezados enviados por el cliente.
-import { PREDICATES } from './abac.js';
+import { PREDICATES, normalizeIp } from './abac.js';
 
 export function createAuthorize({ policy, cfg, now, audit }) {
   /**
@@ -17,7 +17,7 @@ export function createAuthorize({ policy, cfg, now, audit }) {
     return (req, res, next) => {
       const claims = req.auth;
       const base = {
-        sub: claims.sub, jti: claims.jti, resource, operation, method: req.method, path: req.path,
+        sub: claims.sub, jti: claims.jti, resource, operation, method: req.method, path: req.path, ip: req.ip,
         aud: claims.aud, roles: Array.isArray(claims.roles) ? claims.roles : [],
       };
       const deny = (status, reason) => {
@@ -46,7 +46,7 @@ export function createAuthorize({ policy, cfg, now, audit }) {
 
       // ABAC: todos los predicados deben cumplirse.
       for (const name of rule.abac) {
-        const failed = PREDICATES[name]({ claims, resource: target, now: now(), cfg });
+        const failed = PREDICATES[name]({ claims, resource: target, now: now(), cfg, ip: normalizeIp(req.ip) });
         if (failed) return deny(403, failed);
       }
 

@@ -6,9 +6,9 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createAuthApp, MAX_JIT_TTL_SECONDS } from '../auth-service/src/app.js';
-import { createResourceApp } from '../resource-service/src/app.js';
-import { validatePolicy, POLICY, ROLES } from '../resource-service/src/policy.js';
+import { createAuthApp, MAX_JIT_TTL_SECONDS } from '../src/auth-service/app.js';
+import { createResourceApp } from '../src/resource-service/app.js';
+import { validatePolicy, POLICY, ROLES } from '../src/resource-service/policy.js';
 
 const USERS = join(dirname(fileURLToPath(import.meta.url)), '..', 'config', 'users.json');
 const ISS = 'https://auth.test';
@@ -68,6 +68,7 @@ before(async () => {
   const base = (aud, tz) => ({
     JWT_ALG: 'ES256', TOKEN_ISSUER: ISS, PUBLIC_KEY_PATH: join(dir, 'pub.pem'), RESOURCE_AUDIENCE: aud,
     EXPOSE_REJECTION_REASON: 'true', ACCESS_WINDOW: '09:00-18:00', ACCESS_WINDOW_TZ_OFFSET_MINUTES: tz,
+    ALLOWED_CIDRS: '127.0.0.0/8,::1/128',
   });
   const deps = () => ({ audit: (e) => audit.push(e), now: () => new Date(Date.now() + advanceMs) });
   inWindow = await listen(await createResourceApp(base('resource-a', offsetFor(12)), deps()));   // "ahora" = 12:00 local
@@ -249,4 +250,47 @@ test('arranque seguro: JIT_TTL mayor a 15 min o rol crítico permanente impiden 
   await assert.rejects(() => createAuthApp({ ...env, USERS_FILE: join(dir, 'bad.json') }, { log() {} }), /de forma permanente/);
   writeFileSync(join(dir, 'wild.json'), JSON.stringify({ eve: { roles: ['*'], dept: 'qa', jit_eligible: [] } }));
   await assert.rejects(() => createAuthApp({ ...env, USERS_FILE: join(dir, 'wild.json') }, { log() {} }), /comodín/);
+});
+
+
+// ---------------------------------------------------------------- Contexto de RED (IP) - entrega final
+test('ABAC red: con ALLOWED_CIDRS que NO incluye al cliente, una operación crítica con token JIT válido se rechaza (NETWORK_NOT_ALLOWED)', async () => {
+  const restricted = await listen(await createResourceApp({
+    JWT_ALG: 'ES256', TOKEN_ISSUER: ISS, PUBLIC_KEY_PATH: join(dir, 'pub.pem'), RESOURCE_AUDIENCE: 'resource-a',
+    EXPOSE_REJECTION_REASON: 'true', ACCESS_WINDOW: '00:00-23:59', ACCESS_WINDOW_TZ_OFFSET_MINUTES: '0',
+    ALLOWED_CIDRS: '203.0.113.0/24',   // red de documentación (TEST-NET-3): el cliente de la prueba (127.0.0.1) no pertenece
+  }, { audit: (e) => audit.push(e) }));
+  const token = await jit('ana', 'data-exporter');
+  const r = await send('GET', `${restricted}/api/exports/records`, { token });
+  assert.equal(r.status, 403); assert.equal(await reason(r), 'NETWORK_NOT_ALLOWED');
+});
+
+test('ABAC red: X-Forwarded-For NO se confía por defecto (un atacante no puede fingir una IP permitida)', async () => {
+  const only = await listen(await createResourceApp({
+    JWT_ALG: 'ES256', TOKEN_ISSUER: ISS, PUBLIC_KEY_PATH: join(dir, 'pub.pem'), RESOURCE_AUDIENCE: 'resource-a',
+    EXPOSE_REJECTION_REASON: 'true', ACCESS_WINDOW: '00:00-23:59', ACCESS_WINDOW_TZ_OFFSET_MINUTES: '0', ALLOWED_CIDRS: '203.0.113.0/24',
+  }));
+  const token = await jit('ana', 'data-exporter');
+  const r = await send('GET', `${only}/api/exports/records`, { token, headers: { 'x-forwarded-for': '203.0.113.9', 'x-real-ip': '203.0.113.9' } });
+  assert.equal(r.status, 403); assert.equal(await reason(r), 'NETWORK_NOT_ALLOWED');
+});
+
+test('ABAC red: sin ALLOWED_CIDRS se deniega (fail-closed) y un CIDR inválido impide el arranque', async () => {
+  const noCidr = await listen(await createResourceApp({
+    JWT_ALG: 'ES256', TOKEN_ISSUER: ISS, PUBLIC_KEY_PATH: join(dir, 'pub.pem'), RESOURCE_AUDIENCE: 'resource-a',
+    EXPOSE_REJECTION_REASON: 'true', ACCESS_WINDOW: '00:00-23:59', ACCESS_WINDOW_TZ_OFFSET_MINUTES: '0',
+  }));
+  const token = await jit('ana', 'data-exporter');
+  const r = await send('GET', `${noCidr}/api/exports/records`, { token });
+  assert.equal(r.status, 403); assert.equal(await reason(r), 'NETWORK_NOT_ALLOWED');
+  for (const bad of ['10.0.0.0/33', 'no-es-ip/8', '10.0.0.0', '::1/129'])
+    await assert.rejects(createResourceApp({ JWT_ALG: 'ES256', TOKEN_ISSUER: ISS, PUBLIC_KEY_PATH: join(dir, 'pub.pem'), RESOURCE_AUDIENCE: 'x', ALLOWED_CIDRS: bad }), /CIDR inválido/);
+});
+
+test('ABAC red: parseCidrs/normalizeIp (IPv4, IPv6 e IPv4 mapeada en IPv6)', async () => {
+  const { parseCidrs, normalizeIp, PREDICATES } = await import('../src/resource-service/abac.js');
+  const cfg = { allowedNetworks: parseCidrs('10.0.0.0/8, 192.168.1.0/24, fd00::/8') };
+  const t = (ip) => PREDICATES.trustedNetwork({ ip: normalizeIp(ip), cfg });
+  assert.equal(t('10.1.2.3'), null); assert.equal(t('::ffff:10.1.2.3'), null); assert.equal(t('192.168.1.77'), null); assert.equal(t('fd12::1'), null);
+  assert.equal(t('192.168.2.1'), 'NETWORK_NOT_ALLOWED'); assert.equal(t('8.8.8.8'), 'NETWORK_NOT_ALLOWED'); assert.equal(t(undefined), 'NETWORK_NOT_ALLOWED'); assert.equal(t('basura'), 'NETWORK_NOT_ALLOWED');
 });

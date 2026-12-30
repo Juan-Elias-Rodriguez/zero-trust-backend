@@ -1,5 +1,5 @@
 // Genera la matriz Rol -> Recurso -> Operación -> Atributos desde la política REAL del código.
-import { POLICY, ROLES } from '../resource-service/src/policy.js';
+import { POLICY, ROLES } from '../src/resource-service/policy.js';
 
 const ROUTES = {
   'records.read': 'GET /api/records, GET /api/records/:id',
@@ -15,6 +15,7 @@ const ATTR = {
   isOwner: 'sub igual al dueño del recurso',
   jit: 'attr.jit = true (token elevado)',
   businessHours: 'dentro de la ventana horaria',
+  trustedNetwork: 'IP de origen dentro de ALLOWED_CIDRS',
 };
 console.log('| Rol | Recurso | Operación | Rutas | Atributos contextuales requeridos |');
 console.log('|---|---|---|---|---|');

@@ -12,7 +12,7 @@ function need(env, name) {
 
 export function createVaultProvider(env = process.env, { fetchImpl = globalThis.fetch, log = () => {} } = {}) {
   const addr = need(env, 'VAULT_ADDR');
-  const token = need(env, 'VAULT_TOKEN');           // lo inyecta Doppler (o infra/.env.runtime en local); nunca está en el repo
+  const token = need(env, 'VAULT_TOKEN');           // lo inyecta Doppler (o infra/.env.resource en local); nunca está en el repo
   const mount = env.VAULT_DB_MOUNT || 'database';
   const role = env.VAULT_DB_ROLE || 'backend-service-role';
   const timeoutMs = Number(env.VAULT_TIMEOUT_MS) || 3000;

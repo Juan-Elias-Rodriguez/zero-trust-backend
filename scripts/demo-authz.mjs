@@ -4,8 +4,8 @@ import { randomBytes } from 'node:crypto';
 import { generateKeyPairSync } from 'node:crypto';
 // Claves EFÍMERAS en memoria: nunca se escriben a disco ni se versionan (el repo no contiene ningún PEM).
 const K = generateKeyPairSync('ec', { namedCurve: 'P-256', publicKeyEncoding: { type: 'spki', format: 'pem' }, privateKeyEncoding: { type: 'pkcs8', format: 'pem' } });
-import { createAuthApp } from '../auth-service/src/app.js';
-import { createResourceApp } from '../resource-service/src/app.js';
+import { createAuthApp } from '../src/auth-service/app.js';
+import { createResourceApp } from '../src/resource-service/app.js';
 
 const password = randomBytes(8).toString('hex');
 const mfa = randomBytes(3).toString('hex');
@@ -21,12 +21,14 @@ const authS = await listen(await createAuthApp({
   JWT_ALG: 'ES256', TOKEN_ISSUER: ISS, ALLOWED_AUDIENCES: 'resource-a', PRIVATE_KEY_PEM: K.privateKey,
   USERS_FILE: './config/users.json', DEMO_PASSWORD: password, MFA_SIMULATION_CODE: mfa, JIT_TTL_SECONDS: '900',
 }), 4000);
-const mk = (tz) => createResourceApp({
+const mk = (tz, cidrs = '127.0.0.0/8,::1/128') => createResourceApp({
   JWT_ALG: 'ES256', TOKEN_ISSUER: ISS, PUBLIC_KEY_PEM: K.publicKey, RESOURCE_AUDIENCE: 'resource-a',
   EXPOSE_REJECTION_REASON: 'true', ACCESS_WINDOW: '09:00-18:00', ACCESS_WINDOW_TZ_OFFSET_MINUTES: tz,
+  ALLOWED_CIDRS: cidrs,
 });
 const inS = await listen(await mk(offsetFor(12)), 4001);   // simula las 12:00 locales
 const outS = await listen(await mk(offsetFor(3)), 4002);   // simula las 03:00 locales
+const netS = await listen(await mk(offsetFor(12), '203.0.113.0/24'), 4003);   // 12:00 pero solo acepta la red 203.0.113.0/24 (el cliente es 127.0.0.1)
 
 const J = { 'content-type': 'application/json' };
 const call = async (label, method, url, { token, body } = {}) => {
@@ -55,4 +57,5 @@ await call('7. ana exporta con token JIT DENTRO de la ventana horaria: PERMITIDO
 await call('8. ana exporta con el MISMO token FUERA de la ventana horaria: RECHAZADO por ABAC', 'GET', 'http://localhost:4002/api/exports/records', { token: elj.access_token });
 await call('9. luis pide elevación sin ser elegible', 'POST', 'http://localhost:4000/auth/elevate', {
   token: luis, body: { role: 'records-admin', justification: 'Quiero borrar registros viejos', mfa_code: mfa } });
-[authS, inS, outS].forEach((s) => s.close());
+await call('10. ana exporta con token JIT válido y dentro del horario, pero desde una IP NO permitida: RECHAZADO por ABAC (red)', 'GET', 'http://localhost:4003/api/exports/records', { token: elj.access_token });
+[authS, inS, outS, netS].forEach((s) => s.close());

@@ -7,8 +7,8 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SignJWT, importPKCS8 } from 'jose';
-import { createAuthApp } from '../auth-service/src/app.js';
-import { createResourceApp } from '../resource-service/src/app.js';
+import { createAuthApp } from '../src/auth-service/app.js';
+import { createResourceApp } from '../src/resource-service/app.js';
 
 const USERS = join(dirname(fileURLToPath(import.meta.url)), '..', 'config', 'users.json');
 const quiet = { log: () => {}, audit: () => {} };

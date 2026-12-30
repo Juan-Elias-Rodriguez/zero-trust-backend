@@ -6,7 +6,7 @@ import { readFile } from 'node:fs/promises';
 import { createJwtMiddleware } from './jwt-middleware.js';
 import { createAuthorize } from './authorize.js';
 import { POLICY, validatePolicy } from './policy.js';
-import { parseWindow } from './abac.js';
+import { parseWindow, parseCidrs } from './abac.js';
 import { createStore } from './store.js';
 import { requireDatabase } from './secrets/db-manager.js';
 
@@ -37,10 +37,13 @@ export async function createResourceApp(env = process.env, deps = {}) {
     ...parseWindow(env.ACCESS_WINDOW || '09:00-18:00'),
     tzOffsetMinutes: Number(env.ACCESS_WINDOW_TZ_OFFSET_MINUTES ?? -180),
     exposeReason,
+    allowedNetworks: parseCidrs(env.ALLOWED_CIDRS),   // IPs/redes desde las que se permiten operaciones críticas
   };
 
   const app = express();
   app.disable('x-powered-by');
+  // req.ip = IP de la conexión TCP. X-Forwarded-For solo se respeta si se declara TRUST_PROXY (p. ej. 1 = un proxy delante).
+  if (env.TRUST_PROXY) app.set('trust proxy', Number.isNaN(Number(env.TRUST_PROXY)) ? env.TRUST_PROXY : Number(env.TRUST_PROXY));
   app.use(express.json({ limit: '4kb' }));
 
   const db = deps.db || null; // DbManager (Checkpoint 4). Si está, TODO /api queda cerrado mientras no haya credenciales válidas.

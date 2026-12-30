@@ -5,8 +5,8 @@ import { generateKeyPairSync } from 'node:crypto';
 // Claves EFÍMERAS en memoria: nunca se escriben a disco ni se versionan (el repo no contiene ningún PEM).
 const K = generateKeyPairSync('ec', { namedCurve: 'P-256', publicKeyEncoding: { type: 'spki', format: 'pem' }, privateKeyEncoding: { type: 'pkcs8', format: 'pem' } });
 import { SignJWT } from 'jose';
-import { createAuthApp } from '../auth-service/src/app.js';
-import { createResourceApp } from '../resource-service/src/app.js';
+import { createAuthApp } from '../src/auth-service/app.js';
+import { createResourceApp } from '../src/resource-service/app.js';
 
 const ISS = 'https://auth.local';
 const password = randomBytes(12).toString('hex');

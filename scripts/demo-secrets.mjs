@@ -2,8 +2,8 @@
 //   npm run demo:secrets        -> SIMULADO: Vault simulado (mock) + PostgreSQL REAL (necesita TEST_PG_ADMIN_URL y psql)
 //   npm run demo:secrets:live   -> REAL: tu Vault y tu PostgreSQL de docker compose (necesita VAULT_ADDR, VAULT_TOKEN, DB_*)
 // Las líneas JSON son los logs reales del backend. Las contraseñas nunca se imprimen.
-import { createVaultProvider } from '../resource-service/src/secrets/vault-provider.js';
-import { createDbManager, defaultPoolFactory, DbUnavailableError } from '../resource-service/src/secrets/db-manager.js';
+import { createVaultProvider } from '../src/resource-service/secrets/vault-provider.js';
+import { createDbManager, defaultPoolFactory, DbUnavailableError } from '../src/resource-service/secrets/db-manager.js';
 
 const live = process.argv.includes('--live');
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));

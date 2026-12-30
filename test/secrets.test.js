@@ -9,11 +9,11 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
-import { createVaultProvider } from '../resource-service/src/secrets/vault-provider.js';
-import { assertSecretsProvider, SecretsUnavailableError } from '../resource-service/src/secrets/secrets-provider.js';
-import { createDbManager, defaultPoolFactory, DbUnavailableError, isCredentialError } from '../resource-service/src/secrets/db-manager.js';
-import { createAuthApp } from '../auth-service/src/app.js';
-import { createResourceApp } from '../resource-service/src/app.js';
+import { createVaultProvider } from '../src/resource-service/secrets/vault-provider.js';
+import { assertSecretsProvider, SecretsUnavailableError } from '../src/resource-service/secrets/secrets-provider.js';
+import { createDbManager, defaultPoolFactory, DbUnavailableError, isCredentialError } from '../src/resource-service/secrets/db-manager.js';
+import { createAuthApp } from '../src/auth-service/app.js';
+import { createResourceApp } from '../src/resource-service/app.js';
 import { startMockVault } from './helpers/mock-vault.js';
 import { createPgFixture, pgAvailable } from './helpers/pg-fixture.js';
 
@@ -228,7 +228,7 @@ describe('Integración: Vault (simulado) + PostgreSQL (real)', { skip: !pgAvaila
       authUrl = await listen(await createAuthApp({ JWT_ALG: 'ES256', TOKEN_ISSUER: ISS, PRIVATE_KEY_PEM: k.privateKey, ALLOWED_AUDIENCES: 'resource-a,resource-b',
         USERS_FILE: USERS, DEMO_PASSWORD: password, MFA_SIMULATION_CODE: mfa, JIT_TTL_SECONDS: '900' }, { log: () => {} }));
       resUrl = await listen(await createResourceApp({ JWT_ALG: 'ES256', TOKEN_ISSUER: ISS, PUBLIC_KEY_PEM: k.publicKey, RESOURCE_AUDIENCE: 'resource-a',
-        EXPOSE_REJECTION_REASON: 'true' }, { db: m, audit: (e) => audit.push(e) }));
+        EXPOSE_REJECTION_REASON: 'true', ALLOWED_CIDRS: '127.0.0.0/8,::1/128' }, { db: m, audit: (e) => audit.push(e) }));
     });
     after(async () => { servers.forEach((s) => s.close()); await m.stop(); });
 

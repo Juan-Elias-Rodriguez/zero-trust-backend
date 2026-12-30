@@ -4,18 +4,19 @@
   "description": "Zero-Trust backend: JWT asimetrico (ES256), RBAC/ABAC con elevacion JIT, secretos dinamicos con Vault y Doppler",
   "scripts": {
     "keys": "node scripts/generate-keys.mjs es256",
-    "start:auth": "node --env-file=config/auth.env --env-file-if-exists=.env auth-service/src/server.js",
-    "start:resource-a": "node --env-file=config/resource-a.env --env-file-if-exists=infra/.env.runtime resource-service/src/server.js",
-    "start:resource-b": "node --env-file=config/resource-b.env --env-file-if-exists=infra/.env.runtime resource-service/src/server.js",
+    "start:auth": "node --env-file=config/auth.env --env-file-if-exists=infra/.env.auth src/auth-service/server.js",
+    "start:resource-a": "node --env-file=config/resource-a.env --env-file-if-exists=infra/.env.resource src/resource-service/server.js",
+    "start:resource-b": "node --env-file=config/resource-b.env --env-file-if-exists=infra/.env.resource src/resource-service/server.js",
     "demo": "node scripts/demo.mjs",
     "test": "node --test test/*.test.js",
     "demo:authz": "node scripts/demo-authz.mjs",
     "matrix": "node scripts/print-matrix.mjs",
-    "start:auth:doppler": "doppler run -- node auth-service/src/server.js",
-    "start:resource:doppler": "doppler run -- node resource-service/src/server.js",
+    "start:auth:doppler": "doppler run -- node src/auth-service/server.js",
+    "start:resource:doppler": "doppler run -- node src/resource-service/server.js",
     "verify:signing-key": "node scripts/verify-signing-key.mjs",
     "demo:secrets": "node scripts/demo-secrets.mjs",
-    "demo:secrets:live": "node --env-file=config/resource-a.env --env-file-if-exists=infra/.env.runtime scripts/demo-secrets.mjs --live"
+    "demo:secrets:live": "node --env-file=config/resource-a.env --env-file-if-exists=infra/.env.resource scripts/demo-secrets.mjs --live",
+    "test:real-vault": "node --env-file=infra/.env --test test/real-vault.test.js"
   },
   "keywords": [
     "zero-trust",

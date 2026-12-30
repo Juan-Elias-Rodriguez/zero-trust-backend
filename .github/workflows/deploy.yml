@@ -1,4 +1,5 @@
 # CI/CD con inyección de secretos por Doppler. Ningún secreto está escrito en este archivo.
+#  - Job "secret-scan": gitleaks sobre todo el historial (ninguna clave ni contraseña puede haber sido versionada).
 #  - Job "test": corre la suite (incluida la integración con un PostgreSQL efímero de la propia corrida).
 #  - Job "deploy": solo en main y solo si el repositorio tiene la variable DOPPLER_ENABLED=true.
 #    Usa el CLI de Doppler para inyectar la clave privada de firma JWT EN MEMORIA (variables de entorno del proceso hijo).
@@ -40,8 +41,23 @@ jobs:
           echo "TEST_PG_ADMIN_URL=postgres://postgres:${PW}@127.0.0.1:5432/postgres" >> "$GITHUB_ENV"
       - run: npm test
 
+  # Escaneo de secretos sobre TODO el historial de Git (falla si encuentra una clave, token o contraseña).
+  secret-scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: gitleaks sobre el historial completo
+        run: |
+          curl -sSL -o gitleaks.tgz https://github.com/gitleaks/gitleaks/releases/download/v8.18.4/gitleaks_8.18.4_linux_x64.tar.gz
+          tar xzf gitleaks.tgz gitleaks
+          ./gitleaks detect --source . --no-banner --redact --verbose
+
   deploy:
-    needs: test
+    needs: [test, secret-scan]
     if: github.ref == 'refs/heads/main' && vars.DOPPLER_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -70,7 +86,7 @@ jobs:
       - name: Build con configuración inyectada (sin secretos en disco)
         env:
           DOPPLER_TOKEN: ${{ secrets.DOPPLER_TOKEN }}
-        run: doppler run -- node --check auth-service/src/server.js && doppler run -- node --check resource-service/src/server.js
+        run: doppler run -- node --check src/auth-service/server.js && doppler run -- node --check src/resource-service/server.js
 
       # Limpieza: aunque algo falle, no dejamos metadatos de Doppler ni archivos temporales en el runner.
       - name: Limpieza de residuos de Doppler

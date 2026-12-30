@@ -1,6 +1,23 @@
-# Infraestructura local: PostgreSQL + HashiCorp Vault (modo dev). Ningún secreto está escrito acá:
-# todo viene de infra/.env (no versionado). "${VAR:?msg}" hace que compose falle si falta (fail-closed).
+# Infraestructura local completa: PostgreSQL + Vault (siempre) y el backend (perfil "app").
+# Ningún secreto está escrito acá: todo viene de infra/.env, infra/.env.auth e infra/.env.resource (ninguno se versiona).
+# "${VAR:?msg}" hace que compose falle si falta (fail-closed).
+#
+# SEGMENTACIÓN DE RED (anti movimiento lateral):
+#   edge = auth-service y resource-service (lo único alcanzable desde afuera, solo en 127.0.0.1)
+#   data = resource-service, PostgreSQL y Vault
+#   => auth-service NO tiene ruta de red hacia PostgreSQL ni hacia Vault; PostgreSQL y Vault no están en la red "edge".
 name: zero-trust
+
+x-backend-common: &backend-common
+  build:
+    context: ..
+    dockerfile: infra/Dockerfile
+  profiles: ["app"]
+  restart: "no"          # si no consigue credenciales (fail-closed) el proceso termina y NO se reinicia en bucle
+  read_only: true
+  cap_drop: [ALL]
+  security_opt:
+    - no-new-privileges:true
 
 services:
   postgres:
@@ -11,11 +28,12 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?Falta POSTGRES_ADMIN_PASSWORD en infra/.env}
       VAULT_DB_PASSWORD: ${VAULT_DB_PASSWORD:?Falta VAULT_DB_PASSWORD en infra/.env}
     ports:
-      - "127.0.0.1:5432:5432"     # solo accesible desde tu PC, no desde la red
+      - "127.0.0.1:5432:5432"     # solo accesible desde tu PC (para desarrollo), no desde la red
     volumes:
       - ./postgres/init.sql:/infra-sql/init.sql:ro
       - ./postgres/init.sh:/docker-entrypoint-initdb.d/10-init.sh:ro
       - pgdata:/var/lib/postgresql/data
+    networks: [data]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d appdb"]
       interval: 3s
@@ -33,9 +51,86 @@ services:
       - "127.0.0.1:8200:8200"
     volumes:
       - ./vault:/vault-config:ro
+    networks: [data]
     depends_on:
       postgres:
         condition: service_healthy
+
+  auth-service:
+    <<: *backend-common
+    command: ["node", "src/auth-service/server.js"]
+    env_file:                        # PRIVATE_KEY_PEM, DEMO_PASSWORD, MFA_SIMULATION_CODE (los genera setup-vault.sh)
+      - path: .env.auth
+        required: false              # si falta, el servicio arranca sin clave y TERMINA (fail-closed)
+    environment:
+      PORT: "4000"
+      JWT_ALG: ES256
+      KEY_ID: key-1
+      TOKEN_ISSUER: https://auth.local
+      ALLOWED_AUDIENCES: resource-a
+      TOKEN_TTL_SECONDS: "300"
+      JIT_TTL_SECONDS: "900"
+      USERS_FILE: /app/config/users.json
+    ports:
+      - "127.0.0.1:4000:4000"
+    networks: [edge]
+
+  resource-service:
+    <<: *backend-common
+    command: ["node", "src/resource-service/server.js"]
+    env_file:                        # VAULT_TOKEN y PUBLIC_KEY_PEM (NO tiene la clave privada)
+      - path: .env.resource
+        required: false
+    environment: &resource-env
+      PORT: "4001"
+      JWT_ALG: ES256
+      TOKEN_ISSUER: https://auth.local
+      RESOURCE_AUDIENCE: resource-a
+      EXPOSE_REJECTION_REASON: "true"
+      ACCESS_WINDOW: "09:00-18:00"
+      ACCESS_WINDOW_TZ_OFFSET_MINUTES: "-180"
+      # Desarrollo local: el tráfico desde tu PC llega con la IP del puente de Docker (red privada).
+      # En producción esto sería el CIDR de tu VPN / red corporativa.
+      ALLOWED_CIDRS: 127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+      VAULT_ADDR: http://vault:8200
+      VAULT_DB_ROLE: backend-service-role
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: appdb
+      LEASE_RENEW_FRACTION: "0.8"
+    ports:
+      - "127.0.0.1:4001:4001"
+    networks: [edge, data]
+    depends_on:
+      vault:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+
+  # Misma imagen y mismo código, pero SOLO acepta operaciones críticas desde 203.0.113.0/24 (red de documentación).
+  # Sirve para demostrar con curl un rechazo por contexto de red (IP no permitida).
+  resource-restricted:
+    <<: *backend-common
+    command: ["node", "src/resource-service/server.js"]
+    env_file:
+      - path: .env.resource
+        required: false
+    environment:
+      <<: *resource-env
+      PORT: "4003"
+      ALLOWED_CIDRS: 203.0.113.0/24
+    ports:
+      - "127.0.0.1:4003:4003"
+    networks: [edge, data]
+    depends_on:
+      vault:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+
+networks:
+  edge:
+  data:
 
 volumes:
   pgdata:

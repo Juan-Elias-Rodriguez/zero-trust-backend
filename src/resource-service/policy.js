@@ -15,14 +15,14 @@ export const POLICY = {
     read:   { roles: ['reader', 'editor'], abac: ['sameDept'] },
     create: { roles: ['editor'], abac: ['mfa'] },
     update: { roles: ['editor'], abac: ['mfa', 'isOwner'] },
-    delete: { roles: ['records-admin'], abac: ['mfa', 'jit', 'sameDept'] },
+    delete: { roles: ['records-admin'], abac: ['mfa', 'jit', 'sameDept', 'trustedNetwork'] },
   },
   exports: {
-    read: { roles: ['data-exporter'], abac: ['mfa', 'jit', 'businessHours'] },
+    read: { roles: ['data-exporter'], abac: ['mfa', 'jit', 'businessHours', 'trustedNetwork'] },
   },
   // Checkpoint 4: diagnóstico de la conexión efímera a la base. Operación sensible => solo con elevación JIT.
   db: {
-    inspect: { roles: ['records-admin'], abac: ['mfa', 'jit'] },
+    inspect: { roles: ['records-admin'], abac: ['mfa', 'jit', 'trustedNetwork'] },
   },
 };
 

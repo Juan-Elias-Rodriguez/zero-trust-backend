@@ -8,4 +8,5 @@ node_modules/
 *.pem
 *.key
 infra/.env
-infra/.env.runtime
+infra/.env.auth
+infra/.env.resource
