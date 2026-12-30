@@ -1,0 +1,8 @@
+node_modules/
+.env
+.env.*
+!.env.example
+*.log
+# claves reales o de otros entornos (las de prueba de keys/ se versionan a propósito)
+keys/prod-*
+keys/*.real.pem

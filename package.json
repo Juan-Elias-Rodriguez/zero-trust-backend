@@ -1,0 +1,30 @@
+{
+  "name": "zero-trust-backend",
+  "version": "1.0.0",
+  "description": "Zero-Trust backend, Checkpoint 2: JWT firmados con clave asimetrica (ES256) y validacion estricta",
+  "scripts": {
+    "keys": "node scripts/generate-keys.mjs es256",
+    "start:auth": "node --env-file=config/auth.env --env-file-if-exists=.env auth-service/src/server.js",
+    "start:resource-a": "node --env-file=config/resource-a.env resource-service/src/server.js",
+    "start:resource-b": "node --env-file=config/resource-b.env resource-service/src/server.js",
+    "demo": "node scripts/demo.mjs",
+    "test": "node --test test/*.test.js"
+  },
+  "keywords": [
+    "zero-trust",
+    "jwt",
+    "es256",
+    "rs256",
+    "jose",
+    "express"
+  ],
+  "author": "Juan Elias Rodriguez",
+  "dependencies": {
+    "express": "^4.22.3",
+    "jose": "^5.10.0"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=22.9"
+  }
+}
